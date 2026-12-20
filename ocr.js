@@ -29,55 +29,99 @@ async function getOcrWorker(onProgress) {
 }
 
 /**
- * 명함 인식을 위해 이미지 해상도를 높이고 흑백 대비를 강화합니다.
+ * 명함 인식을 위해 이미지를 회전(필요 시)하고 해상도 및 명암 대비를 최적화합니다.
  */
-function preprocessImageForOcr(imageDataUrl) {
+function preprocessImageForOcr(imageDataUrl, rotationDegrees = 0) {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
-      const targetWidth = Math.max(1400, Math.min(2200, img.width * 1.5));
-      const scale = targetWidth / img.width;
-      const w = Math.round(img.width * scale);
-      const h = Math.round(img.height * scale);
+      const targetWidth = Math.max(1500, Math.min(2200, Math.max(img.width, img.height) * 1.4));
+      const baseScale = targetWidth / Math.max(img.width, img.height);
+      const sw = Math.round(img.width * baseScale);
+      const sh = Math.round(img.height * baseScale);
+
+      const rad = (rotationDegrees * Math.PI) / 180;
+      const isRightAngle = Math.abs(rotationDegrees) % 180 === 90;
+      const cw = isRightAngle ? sh : sw;
+      const ch = isRightAngle ? sw : sh;
 
       const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
+      canvas.width = cw;
+      canvas.height = ch;
       const ctx = canvas.getContext('2d');
-      ctx.drawImage(img, 0, 0, w, h);
 
-      const imgData = ctx.getImageData(0, 0, w, h);
+      ctx.translate(cw / 2, ch / 2);
+      ctx.rotate(rad);
+      ctx.drawImage(img, -sw / 2, -sh / 2, sw, sh);
+
+      const imgData = ctx.getImageData(0, 0, cw, ch);
       const d = imgData.data;
 
-      // 그레이스케일 + 대비 강화 (명함의 작은 글씨 선명화)
-      const contrast = 1.45;
-      const intercept = 128 * (1 - contrast);
+      // 1단계: 그레이스케일 변환 및 최소/최대 밝기 탐색 (샘플링)
+      let minL = 255;
+      let maxL = 0;
+      const grays = new Uint8Array(cw * ch);
+      for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+        const g = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+        grays[p] = g;
+        if (g < minL) minL = g;
+        if (g > maxL) maxL = g;
+      }
 
-      for (let i = 0; i < d.length; i += 4) {
-        const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-        const enhanced = Math.min(255, Math.max(0, gray * contrast + intercept));
-        d[i] = enhanced;
-        d[i + 1] = enhanced;
-        d[i + 2] = enhanced;
+      // 2단계: 히스토그램 스트레칭 + S-커브 대비 강화
+      const range = Math.max(30, maxL - minL);
+      for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+        let norm = ((grays[p] - minL) / range) * 255;
+        // 중간 톤 기준으로 글자는 어둡게, 배경은 밝게 강조
+        norm = norm < 135 ? norm * 0.78 : Math.min(255, norm * 1.12 + 12);
+        const val = Math.min(255, Math.max(0, Math.round(norm)));
+        d[i] = val;
+        d[i + 1] = val;
+        d[i + 2] = val;
       }
 
       ctx.putImageData(imgData, 0, 0);
-      resolve(canvas.toDataURL('image/png'));
+      resolve({ url: canvas.toDataURL('image/png'), width: img.width, height: img.height });
     };
-    img.onerror = () => resolve(imageDataUrl);
+    img.onerror = () => resolve({ url: imageDataUrl, width: 0, height: 0 });
     img.src = imageDataUrl;
   });
+}
+
+function countMeaningfulChars(text) {
+  const matches = (text || '').match(/[가-힣a-zA-Z0-9]/g);
+  return matches ? matches.length : 0;
 }
 
 export async function recognizeBusinessCard(imageDataUrl, onProgress) {
   const worker = await getOcrWorker(onProgress);
   if (onProgress) onProgress(18, '사진 선명도 보정 중...');
-  const processedUrl = await preprocessImageForOcr(imageDataUrl);
 
-  const { data } = await worker.recognize(processedUrl);
-  const rawText = (data && data.text) || '';
-  const parsed = parseBusinessCardText(rawText);
-  return { rawText, parsed };
+  const base = await preprocessImageForOcr(imageDataUrl, 0);
+  const firstRes = await worker.recognize(base.url);
+  let bestText = (firstRes.data && firstRes.data.text) || '';
+  let bestScore = countMeaningfulChars(bestText);
+  let bestRotation = 0;
+
+  // 세로 사진이거나 글자가 18자 미만으로 너무 적게 읽혔다면 90도/-90도 방향도 자동 확인
+  const isPortrait = base.height > base.width * 1.08;
+  if (isPortrait || bestScore < 18) {
+    for (const deg of [90, 270]) {
+      if (onProgress) onProgress(65, '가로 방향 자동 맞춤 확인 중...');
+      const rotated = await preprocessImageForOcr(imageDataUrl, deg);
+      const res = await worker.recognize(rotated.url);
+      const text = (res.data && res.data.text) || '';
+      const score = countMeaningfulChars(text);
+      if (score > bestScore + 5) {
+        bestScore = score;
+        bestText = text;
+        bestRotation = deg;
+      }
+    }
+  }
+
+  const parsed = parseBusinessCardText(bestText);
+  return { rawText: bestText, parsed, bestRotation };
 }
 
 export function parseBusinessCardText(text) {
