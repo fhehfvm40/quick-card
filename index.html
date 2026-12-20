@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#1e40af">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>바로명함 - 빠른 명함 스캔 &amp; 저장</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 상단 헤더 -->
+    <header class="top-bar">
+      <div class="brand">
+        <img src="./icon.svg" alt="바로명함 로고" class="brand-logo">
+        <div>
+          <h1>바로명함</h1>
+          <p class="subtitle">총 <strong id="cardCount">0</strong>장의 명함이 이 기기에 저장됨</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button id="btnDataMenu" class="icon-btn" title="백업 및 가져오기" aria-label="백업 및 가져오기">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+        </button>
+        <button id="btnOpenAdd" class="primary-btn">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+            <circle cx="12" cy="13" r="4"/>
+          </svg>
+          <span>명함 추가</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 검색 및 태그 필터 -->
+    <section class="filter-section">
+      <div class="search-box">
+        <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="8"/>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+        </svg>
+        <input id="searchInput" type="search" placeholder="이름, 회사, 직책, 전화번호, 메모 검색..." autocomplete="off">
+        <button id="btnClearSearch" class="clear-btn hidden" aria-label="검색어 지우기">&times;</button>
+      </div>
+
+      <div class="tag-filter-row">
+        <div id="tagFilterList" class="tag-chips" role="tablist" aria-label="그룹 및 태그 필터"></div>
+        <button id="btnManageTags" class="chip-manage-btn" title="태그 관리">+ 태그 편집</button>
+      </div>
+    </section>
+
+    <!-- 명함 목록 -->
+    <main class="main-content">
+      <div id="cardGrid" class="card-grid"></div>
+      <div id="emptyState" class="empty-state hidden">
+        <div class="empty-icon">📇</div>
+        <h2>아직 저장된 명함이 없습니다</h2>
+        <p>카메라로 명함을 찍거나 사진을 올리면<br>글자를 자동으로 읽어 바로 저장할 수 있어요.</p>
+        <button id="btnEmptyAdd" class="primary-btn large">첫 명함 스캔하기</button>
+      </div>
+    </main>
+
+    <!-- 모바일 하단 플로팅 빠른 촬영 버튼 -->
+    <button id="fabScan" class="fab-btn" aria-label="명함 바로 촬영">
+      <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2">
+        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+        <circle cx="12" cy="13" r="4"/>
+      </svg>
+    </button>
+  </div>
+
+  <!-- 명함 스캔 및 등록/수정 모달 -->
+  <div id="editorModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="editorTitle">
+    <div class="modal-backdrop" data-close="editorModal"></div>
+    <div class="modal-sheet">
+      <header class="modal-header">
+        <h2 id="editorTitle">새 명함 등록</h2>
+        <button class="icon-btn" data-close="editorModal" aria-label="닫기">&times;</button>
+      </header>
+
+      <div class="modal-body">
+        <!-- 카메라 / 이미지 스캔 영역 -->
+        <div class="scan-panel">
+          <div id="cameraBox" class="camera-box hidden">
+            <video id="cameraVideo" autoplay playsinline muted></video>
+            <div class="camera-guide">명함을 사각형 안에 맞춰주세요</div>
+            <div class="camera-controls">
+              <button type="button" id="btnCapturePhoto" class="primary-btn">촬영하기</button>
+              <button type="button" id="btnStopCamera" class="secondary-btn">취소</button>
+            </div>
+          </div>
+
+          <div id="previewBox" class="preview-box hidden">
+            <img id="cardImagePreview" alt="명함 사진 미리보기">
+            <button type="button" id="btnRemoveImage" class="remove-img-btn" title="사진 지우기">&times;</button>
+          </div>
+
+          <div class="scan-actions">
+            <button type="button" id="btnStartCamera" class="scan-action-btn">
+              <span>📷</span> 실시간 카메라
+            </button>
+            <label class="scan-action-btn">
+              <span>🖼️</span> 사진 선택 / 촬영
+              <input id="fileInput" type="file" accept="image/*" capture="environment" hidden>
+            </label>
+            <button type="button" id="btnRunOcrAgain" class="scan-action-btn hidden">
+              <span>🔍</span> 글자 다시 읽기
+            </button>
+          </div>
+
+          <div id="ocrStatus" class="ocr-status hidden">
+            <div class="spinner"></div>
+            <span id="ocrStatusText">명함 글자를 읽고 있습니다...</span>
+          </div>
+        </div>
+
+        <!-- 입력 폼 -->
+        <form id="cardForm" class="card-form">
+          <input type="hidden" id="fieldId">
+
+          <div class="form-row two-col">
+            <label class="field">
+              <span>이름 <em>*</em></span>
+              <input id="fieldName" type="text" required placeholder="예: 홍길동">
+            </label>
+            <label class="field">
+              <span>직책 / 부서</span>
+              <input id="fieldRole" type="text" placeholder="예: 영업팀 팀장">
+            </label>
+          </div>
+
+          <label class="field">
+            <span>회사 / 소속</span>
+            <input id="fieldCompany" type="text" placeholder="예: (주)바로테크">
+          </label>
+
+          <div class="form-row two-col">
+            <label class="field">
+              <span>휴대전화</span>
+              <input id="fieldMobile" type="tel" placeholder="010-0000-0000">
+            </label>
+            <label class="field">
+              <span>일반전화</span>
+              <input id="fieldPhone" type="tel" placeholder="02-000-0000">
+            </label>
+          </div>
+
+          <div class="form-row two-col">
+            <label class="field">
+              <span>이메일</span>
+              <input id="fieldEmail" type="email" placeholder="name@company.com">
+            </label>
+            <label class="field">
+              <span>웹사이트</span>
+              <input id="fieldWebsite" type="text" placeholder="www.company.com">
+            </label>
+          </div>
+
+          <label class="field">
+            <span>주소</span>
+            <input id="fieldAddress" type="text" placeholder="회사 주소">
+          </label>
+
+          <div class="field">
+            <span>그룹 / 태그</span>
+            <div id="formTagPicker" class="tag-picker"></div>
+          </div>
+
+          <label class="field">
+            <span>메모</span>
+            <textarea id="fieldMemo" rows="2" placeholder="만난 장소, 관심사 등 기억할 내용"></textarea>
+          </label>
+
+          <details id="rawOcrDetails" class="raw-ocr hidden">
+            <summary>인식된 전체 글자 보기 (직접 복사 참고용)</summary>
+            <pre id="rawOcrText"></pre>
+          </details>
+        </form>
+      </div>
+
+      <footer class="modal-footer">
+        <button type="button" class="secondary-btn" data-close="editorModal">취소</button>
+        <button type="submit" form="cardForm" class="primary-btn">명함 저장하기</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- 명함 상세 보기 모달 -->
+  <div id="detailModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="detailModal"></div>
+    <div class="modal-sheet">
+      <header class="modal-header">
+        <h2 id="detailName">명함 상세</h2>
+        <div class="header-tools">
+          <button id="btnDetailFav" class="icon-btn" title="즐겨찾기">☆</button>
+          <button class="icon-btn" data-close="detailModal" aria-label="닫기">&times;</button>
+        </div>
+      </header>
+      <div id="detailBody" class="modal-body"></div>
+      <footer class="modal-footer spread">
+        <button id="btnDetailDelete" class="danger-btn">삭제</button>
+        <div class="footer-right">
+          <button id="btnDetailVcf" class="secondary-btn">연락처 저장(.vcf)</button>
+          <button id="btnDetailEdit" class="primary-btn">수정</button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <!-- 태그 관리 모달 -->
+  <div id="tagModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="tagModal"></div>
+    <div class="modal-sheet small">
+      <header class="modal-header">
+        <h2>태그 / 그룹 관리</h2>
+        <button class="icon-btn" data-close="tagModal" aria-label="닫기">&times;</button>
+      </header>
+      <div class="modal-body">
+        <div class="tag-add-row">
+          <input id="newTagInput" type="text" placeholder="새 태그 이름 (예: 강남미팅)" maxlength="16">
+          <button id="btnAddTag" class="primary-btn">추가</button>
+        </div>
+        <ul id="tagManageList" class="tag-manage-list"></ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- 백업/복원 모달 -->
+  <div id="dataModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="dataModal"></div>
+    <div class="modal-sheet small">
+      <header class="modal-header">
+        <h2>명함 백업 및 가져오기</h2>
+        <button class="icon-btn" data-close="dataModal" aria-label="닫기">&times;</button>
+      </header>
+      <div class="modal-body data-menu-body">
+        <p class="help-text">명함은 현재 브라우저(이 기기)에만 안전하게 저장됩니다. 기기를 바꾸거나 백업하려면 파일로 내보내세요.</p>
+        <button id="btnExportJson" class="primary-btn full">전체 명함 백업 파일 저장 (.json)</button>
+        <label class="secondary-btn full file-label">
+          백업 파일 불러오기 (.json)
+          <input id="importJsonInput" type="file" accept=".json,application/json" hidden>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- 알림 토스트 -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
