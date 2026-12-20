@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quick-card-v6';
+const CACHE_NAME = 'quick-card-v7';
 const ASSETS = [
   './',
   './index.html',
@@ -28,18 +28,21 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+// 네트워크 우선 전략: 온라인일 때는 항상 최신 파일을 불러오고, 오프라인일 때만 캐시 사용
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (url.origin !== location.origin) return;
 
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      return cached || fetch(event.request).then((response) => {
-        const clone = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+    fetch(event.request)
+      .then((response) => {
+        if (response && response.ok) {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        }
         return response;
-      });
-    })
+      })
+      .catch(() => caches.match(event.request))
   );
 });
