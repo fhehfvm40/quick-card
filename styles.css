@@ -635,6 +635,61 @@ button:active {
   gap: 10px;
 }
 
+.ocr-result-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid #bfdbfe;
+}
+
+.ocr-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: var(--primary);
+}
+
+.mini-btn {
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.ocr-hint {
+  margin: 4px 0 8px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.ocr-line-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ocr-line-chip {
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--text);
+  text-align: left;
+  max-width: 100%;
+  word-break: break-word;
+}
+
+.ocr-line-chip:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
 .spinner {
   width: 16px;
   height: 16px;
