@@ -124,6 +124,62 @@ export async function recognizeBusinessCard(imageDataUrl, onProgress) {
   return { rawText: bestText, parsed, bestRotation };
 }
 
+const NON_NAME_WORDS = /^(주식회사|유한회사|사단법인|재단법인|대표이사|공동대표|대표|사장|부사장|전무|상무|이사|본부장|실장|팀장|부장|차장|과장|대리|주임|사원|매니저|책임|선임|수석|연구원|교수|원장|소장|센터장|지점장|지사장|국장|본부|영업팀|개발팀|기획팀|마케팅|인사팀|총무팀|재무팀|디자인|연구소|센터|서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주|전화|팩스|모바일|휴대폰|이메일|주소|홈페이지|본사|지사|공장|빌딩|타워|오피스|아파트)$/;
+
+function extractKoreanNameFromLine(line, roleKeywords) {
+  // 괄호 안 내용, 한자, 영문, 특수기호 제거 후 앞뒤 공백 정리
+  const withoutParens = line.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ');
+  const cleaned = withoutParens
+    .replace(/[一-龥a-zA-Z0-9.,/\\|•·:;_~"'`!@#$%^&*+=<>?()-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleaned) return '';
+
+  // 1) "홍 길 동" 처럼 한 글자씩 띄어져 있는 경우 합쳐서 검사
+  const compact = cleaned.replace(/\s+/g, '');
+  if (/^[가-힣]{2,4}$/.test(compact) && !NON_NAME_WORDS.test(compact) && !roleKeywords.test(compact)) {
+    return compact;
+  }
+
+  // 2) 줄 안에 여러 한글 단어가 있을 때 (예: "영업부 홍길동 차장" 또는 "홍길동 수석")
+  const tokens = cleaned.split(/\s+/);
+  // 한 글자씩 3~4개 연속된 패턴 합치기 ("김 철 수 팀장" -> "김철수", "팀장")
+  const mergedTokens = [];
+  for (let i = 0; i < tokens.length; i++) {
+    if (
+      tokens[i].length === 1 &&
+      i + 1 < tokens.length &&
+      tokens[i + 1].length === 1
+    ) {
+      let combined = tokens[i];
+      let j = i + 1;
+      while (j < tokens.length && tokens[j].length === 1 && combined.length < 4) {
+        combined += tokens[j];
+        j++;
+      }
+      if (combined.length >= 2 && combined.length <= 4) {
+        mergedTokens.push(combined);
+        i = j - 1;
+        continue;
+      }
+    }
+    mergedTokens.push(tokens[i]);
+  }
+
+  for (const token of mergedTokens) {
+    if (
+      /^[가-힣]{2,4}$/.test(token) &&
+      !NON_NAME_WORDS.test(token) &&
+      !roleKeywords.test(token)
+    ) {
+      return token;
+    }
+  }
+
+  return '';
+}
+
 export function parseBusinessCardText(text) {
   const lines = text
     .split(/\r?\n/)
@@ -243,19 +299,32 @@ export function parseBusinessCardText(text) {
       }
     }
 
+    if (!result.name) {
+      const candidate = extractKoreanNameFromLine(line, roleKeywords);
+      if (candidate) {
+        result.name = candidate;
+        const cleanedRole = line.replace(new RegExp(candidate.split('').join('\\s*')), '').replace(/^[\/,|·\-\s]+|[\/,|·\-\s]+$/g, '').trim();
+        if (cleanedRole && !result.role) {
+          result.role = cleanedRole;
+        }
+        usedIndices.add(idx);
+        return;
+      }
+    }
+
     if (!result.role) {
       result.role = line;
       usedIndices.add(idx);
     }
   });
 
-  // 7. 이름 추출 (자간 띄어쓰기 포함 "홍 길 동" 형태도 인식)
+  // 7. 이름 추출 (특수문자·한자·영문 병기·자간 띄어쓰기 포함 유연 추출)
   if (!result.name) {
     for (let idx = 0; idx < lines.length; idx++) {
       if (usedIndices.has(idx)) continue;
-      const cleanKor = lines[idx].replace(/\s+/g, '');
-      if (/^[가-힣]{2,4}$/.test(cleanKor) && !roleKeywords.test(cleanKor)) {
-        result.name = cleanKor;
+      const candidate = extractKoreanNameFromLine(lines[idx], roleKeywords);
+      if (candidate) {
+        result.name = candidate;
         usedIndices.add(idx);
         break;
       }
