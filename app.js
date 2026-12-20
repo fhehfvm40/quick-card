@@ -47,6 +47,10 @@ const el = {
   btnRunOcrAgain: document.getElementById('btnRunOcrAgain'),
   ocrStatus: document.getElementById('ocrStatus'),
   ocrStatusText: document.getElementById('ocrStatusText'),
+  ocrResultBox: document.getElementById('ocrResultBox'),
+  ocrSummaryText: document.getElementById('ocrSummaryText'),
+  ocrLineList: document.getElementById('ocrLineList'),
+  btnCopyOcrToMemo: document.getElementById('btnCopyOcrToMemo'),
 
   cardForm: document.getElementById('cardForm'),
   fieldId: document.getElementById('fieldId'),
@@ -134,6 +138,30 @@ function bindEvents() {
   el.btnRemoveImage.addEventListener('click', clearCurrentImage);
   el.btnRunOcrAgain.addEventListener('click', () => {
     if (state.currentImage) runOcrOnImage(state.currentImage);
+  });
+  el.btnCopyOcrToMemo.addEventListener('click', () => {
+    const raw = el.rawOcrText.textContent.trim();
+    if (!raw) return;
+    el.fieldMemo.value = el.fieldMemo.value ? `${el.fieldMemo.value}\n${raw}` : raw;
+    showToast('인식된 전체 글자를 메모에 넣었습니다.');
+  });
+
+  // 마지막으로 선택한 입력 칸 기억 (원클릭 채우기용)
+  const fillableFields = [
+    el.fieldName,
+    el.fieldRole,
+    el.fieldCompany,
+    el.fieldMobile,
+    el.fieldPhone,
+    el.fieldEmail,
+    el.fieldWebsite,
+    el.fieldAddress,
+    el.fieldMemo
+  ];
+  fillableFields.forEach((input) => {
+    input.addEventListener('focus', () => {
+      state.lastFocusedField = input;
+    });
   });
 
   // 명함 저장
@@ -317,6 +345,9 @@ function openEditor(card = null) {
   el.rawOcrDetails.classList.add('hidden');
   el.rawOcrText.textContent = '';
   el.ocrStatus.classList.add('hidden');
+  el.ocrResultBox.classList.add('hidden');
+  el.ocrLineList.innerHTML = '';
+  state.lastFocusedField = el.fieldName;
 
   if (card) {
     el.editorTitle.textContent = '명함 수정';
@@ -413,7 +444,7 @@ async function handleFileSelect(e) {
   if (!file) return;
 
   try {
-    const resizedDataUrl = await resizeImageFile(file, 1400);
+    const resizedDataUrl = await resizeImageFile(file, 1600);
     setPreviewImage(resizedDataUrl);
     await runOcrOnImage(resizedDataUrl);
   } catch {
@@ -462,32 +493,80 @@ function clearCurrentImage() {
 
 async function runOcrOnImage(dataUrl) {
   el.ocrStatus.classList.remove('hidden');
+  el.ocrResultBox.classList.add('hidden');
   el.ocrStatusText.textContent = '명함 글자를 읽고 있습니다...';
 
   try {
-    const { rawText, parsed } = await recognizeBusinessCard(dataUrl, (pct) => {
-      el.ocrStatusText.textContent = `명함 글자를 읽고 있습니다... (${pct}%)`;
+    const { rawText, parsed } = await recognizeBusinessCard(dataUrl, (pct, msg) => {
+      el.ocrStatusText.textContent = msg || `명함 글자를 읽고 있습니다... (${pct}%)`;
     });
 
-    if (parsed.name && !el.fieldName.value) el.fieldName.value = parsed.name;
-    if (parsed.role && !el.fieldRole.value) el.fieldRole.value = parsed.role;
-    if (parsed.company && !el.fieldCompany.value) el.fieldCompany.value = parsed.company;
-    if (parsed.mobile && !el.fieldMobile.value) el.fieldMobile.value = parsed.mobile;
-    if (parsed.phone && !el.fieldPhone.value) el.fieldPhone.value = parsed.phone;
-    if (parsed.email && !el.fieldEmail.value) el.fieldEmail.value = parsed.email;
-    if (parsed.website && !el.fieldWebsite.value) el.fieldWebsite.value = parsed.website;
-    if (parsed.address && !el.fieldAddress.value) el.fieldAddress.value = parsed.address;
+    const isNewCard = !el.fieldId.value;
+    const fieldMap = [
+      ['name', el.fieldName, '이름'],
+      ['role', el.fieldRole, '직책'],
+      ['company', el.fieldCompany, '회사'],
+      ['mobile', el.fieldMobile, '휴대전화'],
+      ['phone', el.fieldPhone, '일반전화'],
+      ['email', el.fieldEmail, '이메일'],
+      ['website', el.fieldWebsite, '웹사이트'],
+      ['address', el.fieldAddress, '주소']
+    ];
 
+    const filledLabels = [];
+    for (const [key, inputEl, label] of fieldMap) {
+      if (parsed[key] && (isNewCard || !inputEl.value)) {
+        inputEl.value = parsed[key];
+        filledLabels.push(label);
+      }
+    }
+
+    const lines = parsed.lines || [];
     if (rawText.trim()) {
       el.rawOcrText.textContent = rawText.trim();
       el.rawOcrDetails.classList.remove('hidden');
+      renderOcrLineChips(lines, filledLabels);
+      showToast(
+        filledLabels.length > 0
+          ? `${filledLabels.join(', ')} 항목을 자동으로 채웠습니다.`
+          : '글자를 읽었습니다. 아래 줄을 눌러 원하는 칸에 채워보세요.'
+      );
+    } else {
+      showToast('사진에서 글자를 찾지 못했습니다. 명함이 정면으로 선명하게 나온 사진을 선택해 주세요.');
     }
-    showToast('명함 글자를 인식했습니다. 내용을 확인 후 저장하세요.');
   } catch (err) {
     showToast(err.message || '글자 인식 중 오류가 발생했습니다. 직접 입력해 주세요.');
   } finally {
     el.ocrStatus.classList.add('hidden');
   }
+}
+
+function renderOcrLineChips(lines, filledLabels) {
+  el.ocrSummaryText.textContent =
+    filledLabels.length > 0
+      ? `자동 입력 완료: ${filledLabels.join(' · ')}`
+      : '인식된 글자 (칸을 선택한 뒤 누르면 입력됩니다)';
+
+  el.ocrLineList.innerHTML = '';
+  for (const line of lines) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ocr-line-chip';
+    btn.textContent = line;
+    btn.addEventListener('click', () => {
+      const target = state.lastFocusedField || el.fieldName;
+      if (target === el.fieldMemo) {
+        target.value = target.value ? `${target.value}\n${line}` : line;
+      } else {
+        target.value = line;
+      }
+      target.focus();
+      const labelText = target.closest('.field')?.querySelector('span')?.textContent?.replace('*', '').trim() || '선택한 칸';
+      showToast(`'${labelText}' 칸에 입력했습니다.`);
+    });
+    el.ocrLineList.appendChild(btn);
+  }
+  el.ocrResultBox.classList.toggle('hidden', lines.length === 0);
 }
 
 async function handleSaveCard(e) {
