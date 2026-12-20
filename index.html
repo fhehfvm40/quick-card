@@ -121,6 +121,15 @@
             <div class="spinner"></div>
             <span id="ocrStatusText">명함 글자를 읽고 있습니다...</span>
           </div>
+
+          <div id="ocrResultBox" class="ocr-result-box hidden">
+            <div class="ocr-result-head">
+              <strong id="ocrSummaryText">인식된 글자</strong>
+              <button type="button" id="btnCopyOcrToMemo" class="mini-btn">전체 글자 메모에 넣기</button>
+            </div>
+            <p class="ocr-hint">빠진 내용이 있다면 아래 줄을 눌러 원하는 칸에 바로 넣을 수 있어요.</p>
+            <div id="ocrLineList" class="ocr-line-list"></div>
+          </div>
         </div>
 
         <!-- 입력 폼 -->
