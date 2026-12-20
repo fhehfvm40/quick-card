@@ -43,6 +43,8 @@ const el = {
   previewBox: document.getElementById('previewBox'),
   cardImagePreview: document.getElementById('cardImagePreview'),
   btnRemoveImage: document.getElementById('btnRemoveImage'),
+  btnRotateLeft: document.getElementById('btnRotateLeft'),
+  btnRotateRight: document.getElementById('btnRotateRight'),
   fileInput: document.getElementById('fileInput'),
   btnRunOcrAgain: document.getElementById('btnRunOcrAgain'),
   ocrStatus: document.getElementById('ocrStatus'),
@@ -136,6 +138,8 @@ function bindEvents() {
   el.btnCapturePhoto.addEventListener('click', captureFromCamera);
   el.fileInput.addEventListener('change', handleFileSelect);
   el.btnRemoveImage.addEventListener('click', clearCurrentImage);
+  el.btnRotateLeft.addEventListener('click', () => rotateCurrentImage(-90, true));
+  el.btnRotateRight.addEventListener('click', () => rotateCurrentImage(90, true));
   el.btnRunOcrAgain.addEventListener('click', () => {
     if (state.currentImage) runOcrOnImage(state.currentImage);
   });
@@ -491,15 +495,56 @@ function clearCurrentImage() {
   setPreviewImage('');
 }
 
+function rotateDataUrl(dataUrl, degrees) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const isRightAngle = Math.abs(degrees) % 180 === 90;
+      const cw = isRightAngle ? img.height : img.width;
+      const ch = isRightAngle ? img.width : img.height;
+
+      const canvas = document.createElement('canvas');
+      canvas.width = cw;
+      canvas.height = ch;
+      const ctx = canvas.getContext('2d');
+      ctx.translate(cw / 2, ch / 2);
+      ctx.rotate((degrees * Math.PI) / 180);
+      ctx.drawImage(img, -img.width / 2, -img.height / 2);
+      resolve(canvas.toDataURL('image/jpeg', 0.88));
+    };
+    img.onerror = reject;
+    img.src = dataUrl;
+  });
+}
+
+async function rotateCurrentImage(degrees, reRunOcr = false) {
+  if (!state.currentImage) return;
+  try {
+    const rotated = await rotateDataUrl(state.currentImage, degrees);
+    setPreviewImage(rotated);
+    if (reRunOcr) {
+      await runOcrOnImage(rotated);
+    }
+  } catch {
+    showToast('사진을 회전하는 중 오류가 발생했습니다.');
+  }
+}
+
 async function runOcrOnImage(dataUrl) {
   el.ocrStatus.classList.remove('hidden');
   el.ocrResultBox.classList.add('hidden');
   el.ocrStatusText.textContent = '명함 글자를 읽고 있습니다...';
 
   try {
-    const { rawText, parsed } = await recognizeBusinessCard(dataUrl, (pct, msg) => {
+    const { rawText, parsed, bestRotation } = await recognizeBusinessCard(dataUrl, (pct, msg) => {
       el.ocrStatusText.textContent = msg || `명함 글자를 읽고 있습니다... (${pct}%)`;
     });
+
+    // 자동으로 가로 방향을 찾았으면 미리보기 이미지도 그 방향으로 맞춰줌
+    if (bestRotation && bestRotation !== 0) {
+      const rotated = await rotateDataUrl(dataUrl, bestRotation);
+      setPreviewImage(rotated);
+    }
 
     const isNewCard = !el.fieldId.value;
     const fieldMap = [
