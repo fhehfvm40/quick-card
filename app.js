@@ -665,13 +665,17 @@ function openDetail(id) {
 
   const actions = [];
   if (card.mobile) actions.push(`<a class="detail-action-pill" href="tel:${escapeHtml(card.mobile)}">📱 휴대폰 전화</a>`);
-  if (card.mobile) actions.push(`<a class="detail-action-pill" href="sms:${escapeHtml(card.mobile)}">💬 문자 보내기</a>`);
+  if (card.mobile) actions.push(`<a class="detail-action-pill" href="sms:${escapeHtml(card.mobile)}">💬 이 사람에게 문자</a>`);
   if (card.phone) actions.push(`<a class="detail-action-pill" href="tel:${escapeHtml(card.phone)}">☎️ 일반 전화</a>`);
   if (card.email) actions.push(`<a class="detail-action-pill" href="mailto:${escapeHtml(card.email)}">✉️ 이메일</a>`);
   if (card.website) {
     const url = /^https?:\/\//i.test(card.website) ? card.website : `https://${card.website}`;
     actions.push(`<a class="detail-action-pill" href="${escapeHtml(url)}" target="_blank" rel="noopener">🌐 웹사이트</a>`);
   }
+
+  const shareText = buildCardShareText(card);
+  actions.push(`<a id="btnSmsCard" class="detail-action-pill" href="sms:?body=${encodeURIComponent(shareText)}">📩 명함 문자로 보내기</a>`);
+  actions.push(`<button type="button" id="btnShareCard" class="detail-action-pill">📤 명함 공유/복사</button>`);
 
   const rows = [
     ['회사 / 소속', card.company],
@@ -705,7 +709,62 @@ function openDetail(id) {
     <div class="detail-rows">${rows}</div>
   `;
 
+  const btnSmsCard = document.getElementById('btnSmsCard');
+  if (btnSmsCard) {
+    btnSmsCard.addEventListener('click', () => {
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(shareText).catch(() => {});
+      }
+    });
+  }
+
+  const btnShareCard = document.getElementById('btnShareCard');
+  if (btnShareCard) {
+    btnShareCard.addEventListener('click', () => shareCard(card, shareText));
+  }
+
   openModal('detailModal');
+}
+
+function buildCardShareText(card) {
+  const lines = [`[명함] ${card.name}`];
+  const org = [card.company, card.role].filter(Boolean).join(' / ');
+  if (org) lines.push(`소속: ${org}`);
+  if (card.mobile) lines.push(`휴대전화: ${card.mobile}`);
+  if (card.phone) lines.push(`일반전화: ${card.phone}`);
+  if (card.email) lines.push(`이메일: ${card.email}`);
+  if (card.website) lines.push(`웹사이트: ${card.website}`);
+  if (card.address) lines.push(`주소: ${card.address}`);
+  return lines.join('\n');
+}
+
+async function shareCard(card, shareText) {
+  if (navigator.share) {
+    try {
+      const shareData = { title: `${card.name} 명함`, text: shareText };
+      if (card.image && navigator.canShare) {
+        const res = await fetch(card.image);
+        const blob = await res.blob();
+        const file = new File([blob], `${card.name}_명함.jpg`, { type: blob.type || 'image/jpeg' });
+        if (navigator.canShare({ files: [file] })) {
+          shareData.files = [file];
+        }
+      }
+      await navigator.share(shareData);
+      return;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+  }
+
+  if (navigator.clipboard) {
+    try {
+      await navigator.clipboard.writeText(shareText);
+      showToast('명함 내용을 복사했습니다. 문자나 메신저에 붙여넣기 하세요.');
+      return;
+    } catch {}
+  }
+  showToast('이 브라우저에서는 공유 기능을 지원하지 않습니다.');
 }
 
 async function toggleDetailFavorite() {
